@@ -208,7 +208,7 @@ class OllamaClient:
         self._gemini_timeout = cfg.gemini.timeout_seconds
         self._gemini_debug = cfg.gemini.gemini_debug
 
-        self._max_retries = 2
+        self._max_retries = 0
         self._backoff_s   = 1.5
 
     def chat(
@@ -390,7 +390,16 @@ class OllamaClient:
                     timeout=self._gemini_timeout,
                     headers={"Content-Type": "application/json"},
                 )
+                logger.info(
+                    "Gemini Request → model={} timeout={}s",
+                    self._gemini_model,
+                    self._gemini_timeout
+                )
                 response.raise_for_status()
+                logger.info(
+                    "Gemini Response ← HTTP {}",
+                    response.status_code
+                )
                 
                 raw_text = response.text
                 if self._gemini_debug:
@@ -456,6 +465,17 @@ class OllamaClient:
                 ) from exc
 
             except httpx.HTTPStatusError as exc:
+
+                if exc.response.status_code == 429:
+                    raise RuntimeError(
+                        "Gemini Rate Limit Exceeded (HTTP 429)"
+                    ) from exc
+
+                if exc.response.status_code == 503:
+                    raise RuntimeError(
+                        "Gemini Service Unavailable (HTTP 503)"
+                    ) from exc
+
                 raise RuntimeError(
                     f"Gemini API HTTP {exc.response.status_code}: {exc.response.text[:200]}"
                 ) from exc
@@ -646,16 +666,17 @@ class OllamaClient:
             return False, f"Ollama error: {exc}"
 
     def _health_check_gemini(self) -> tuple[bool, str]:
-        """Test Gemini connectivity with a minimal generation request."""
-        try:
-            content = self.chat(
-                messages=[{"role": "user", "content": "Reply with exactly: OK"}],
-                temperature=0.0,
-                max_tokens=10,
-            )
-            return True, f"Gemini ONLINE — model: {self._gemini_model} — response: '{content[:20]}'"
-        except Exception as exc:
-            return False, f"Gemini error: {exc}"
+        """
+        Lightweight health check.
+
+        Do NOT call Gemini here because every health check
+        consumes free-tier quota.
+        """
+
+        if not self._gemini_api_key:
+            return False, "Gemini API key missing"
+
+        return True, f"Gemini configured — model: {self._gemini_model}"
 
 
 # ===========================================================================
@@ -1251,15 +1272,32 @@ class Generator:
         latency_ms = (time.perf_counter() - t_start) * 1000
         provider_display = "Gemini" if self._cfg.llm_provider == "gemini" else "Ollama"
         if self._cfg.llm_provider == "gemini":
-            message = (
-                "⚠️ **AI Model Unavailable**\n\n"
-                "The response generation model is currently unreachable. "
-                "This may be due to:\n"
-                "- Gemini API key missing or invalid (check GEMINI_API_KEY in .env)\n"
-                "- Network connectivity or rate limit issue\n\n"
-                "**Evidence was successfully retrieved** and is available in the sources panel. "
-                "Please check the Gemini API configuration and retry."
-            )
+            if "429" in error_message:
+                message = (
+                    "⚠️ **Gemini Rate Limit Reached**\n\n"
+                    "The Gemini free-tier quota has been exhausted.\n\n"
+                    "Please wait for quota reset or upgrade the API tier.\n\n"
+                    "Evidence retrieval completed successfully and can still be reviewed below."
+                )
+
+            elif "503" in error_message:
+                message = (
+                    "⚠️ **Gemini Service Temporarily Unavailable**\n\n"
+                    "Google Gemini is currently unavailable.\n\n"
+                    "Please retry in a few moments.\n\n"
+                    "Evidence retrieval completed successfully and can still be reviewed below."
+                )
+
+            else:
+                message = (
+                    "⚠️ **AI Model Unavailable**\n\n"
+                    "The response generation model is currently unreachable. "
+                    "This may be due to:\n"
+                    "- Gemini API key missing or invalid (check GEMINI_API_KEY in .env)\n"
+                    "- Network connectivity or rate limit issue\n\n"
+                    "**Evidence was successfully retrieved** and is available in the sources panel. "
+                    "Please check the Gemini API configuration and retry."
+                )
         else:
             message = (
                 "⚠️ **AI Model Unavailable**\n\n"
