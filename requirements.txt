@@ -1,0 +1,80 @@
+# =============================================================================
+# MediGuard AI — Requirements
+# Enterprise Healthcare Agentic RAG Platform
+# =============================================================================
+# Python 3.10+ required
+# Install: pip install -r requirements.txt
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Core Framework
+# -----------------------------------------------------------------------------
+streamlit>=1.35.0,<2.0.0          # Enterprise dashboard UI
+pydantic>=2.6.0,<3.0.0            # Data models and validation (v2 API)
+python-dotenv>=1.0.0,<2.0.0       # Environment variable management
+
+# -----------------------------------------------------------------------------
+# LLM — Ollama (Qwen2.5)
+# -----------------------------------------------------------------------------
+ollama>=0.2.0,<1.0.0              # Ollama Python client for local LLM inference
+
+# -----------------------------------------------------------------------------
+# Vector Store — Qdrant
+# -----------------------------------------------------------------------------
+qdrant-client>=1.9.0,<2.0.0       # Qdrant vector database client (local + server)
+
+# -----------------------------------------------------------------------------
+# Embeddings — Sentence Transformers
+# -----------------------------------------------------------------------------
+sentence-transformers>=2.7.0,<4.0.0  # all-MiniLM-L6-v2 for dense embeddings
+torch>=2.1.0                          # PyTorch backend for sentence-transformers
+transformers>=4.40.0,<5.0.0           # HuggingFace transformers (ST dependency)
+
+# -----------------------------------------------------------------------------
+# Web Search — DuckDuckGo
+# -----------------------------------------------------------------------------
+duckduckgo-search>=6.1.0,<8.0.0   # DuckDuckGo search API (no API key required)
+
+# -----------------------------------------------------------------------------
+# PDF Processing — Medical Document Ingestion
+# -----------------------------------------------------------------------------
+pymupdf>=1.24.0,<2.0.0            # Fast PDF text extraction (fitz)
+pdfplumber>=0.11.0,<1.0.0         # Structured PDF parsing (tables, layouts)
+requests>=2.31.0,<3.0.0           # HTTP client for PDF download script
+
+# -----------------------------------------------------------------------------
+# Data & Analytics
+# -----------------------------------------------------------------------------
+pandas>=2.2.0,<3.0.0              # DataFrame operations for metrics + evidence
+numpy>=1.26.0,<3.0.0              # Numerical operations, similarity scoring
+plotly>=5.21.0,<6.0.0             # Interactive charts (confidence, metrics)
+
+# -----------------------------------------------------------------------------
+# Async & Concurrency (Multi-Tool Execution)
+# -----------------------------------------------------------------------------
+httpx>=0.27.0,<1.0.0              # Async HTTP for web search + health checks
+aiohttp>=3.9.0,<4.0.0             # Async HTTP sessions for parallel tool calls
+aiofiles>=23.2.0,<25.0.0          # Async file I/O for evidence logging
+
+# -----------------------------------------------------------------------------
+# Logging & Observability
+# -----------------------------------------------------------------------------
+loguru>=0.7.0,<1.0.0              # Structured logging with trace support
+rich>=13.7.0,<14.0.0              # Rich terminal output for dev/debug
+
+# -----------------------------------------------------------------------------
+# Retry & Resilience
+# -----------------------------------------------------------------------------
+tenacity>=8.3.0,<10.0.0           # Retry decorator for LLM + tool calls
+
+# -----------------------------------------------------------------------------
+# Utilities
+# -----------------------------------------------------------------------------
+tqdm>=4.66.0,<5.0.0               # Progress bars for PDF ingestion
+python-dateutil>=2.9.0,<3.0.0     # Date parsing for web search results
+urllib3>=2.0.0,<3.0.0             # HTTP utilities (requests dependency)
+
+# -----------------------------------------------------------------------------
+# Health Check Script
+# -----------------------------------------------------------------------------
+colorama>=0.4.6,<1.0.0            # Cross-platform terminal colors (health check)

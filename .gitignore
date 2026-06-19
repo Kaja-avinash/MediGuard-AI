@@ -1,0 +1,194 @@
+# =============================================================
+# MediGuard AI — Production .gitignore
+# =============================================================
+
+# ── Python ────────────────────────────────────────────────────
+__pycache__/
+*.py[cod]
+*$py.class
+*.pyc
+*.pyo
+*.pyd
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
+# ── Virtual Environments ──────────────────────────────────────
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+.conda/
+conda-env/
+
+# ── Testing ───────────────────────────────────────────────────
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+*.py,cover
+nosetests.xml
+test-results/
+
+# ── Type Checking ─────────────────────────────────────────────
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pytype/
+
+# ── Secrets & Credentials ─────────────────────────────────────
+.env
+.env.*
+!.env.example
+
+.streamlit/secrets.toml
+
+*.key
+*.pem
+*.cert
+*.crt
+*.p12
+secrets.yaml
+secrets.json
+credentials.json
+service_account.json
+*_secret*
+*_secrets*
+
+# ── IDE — VS Code ─────────────────────────────────────────────
+.vscode/
+!.vscode/extensions.json
+!.vscode/settings.json.example
+*.code-workspace
+
+# ── IDE — JetBrains ───────────────────────────────────────────
+.idea/
+*.iws
+*.iml
+*.ipr
+out/
+
+# ── Jupyter ───────────────────────────────────────────────────
+.ipynb_checkpoints/
+*.ipynb
+
+# ── Operating Systems ─────────────────────────────────────────
+.DS_Store
+Thumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+ehthumbs.db
+*.lnk
+
+# ── Logs ──────────────────────────────────────────────────────
+logs/
+*.log
+*.log.*
+log_*.txt
+
+# ── Qdrant Storage ────────────────────────────────────────────
+data/qdrant_storage/
+data/qdrant_storage/**
+vector_db/
+qdrant_storage/
+
+# ── Downloaded PDFs ───────────────────────────────────────────
+data/medical_pdfs/**/*.pdf
+data/medical_pdfs/downloads_manifest.json
+
+# ── SQLite Databases ──────────────────────────────────────────
+data/*.db
+data/*.sqlite
+data/*.sqlite3
+*.db
+*.sqlite
+*.sqlite3
+
+# ── Model Cache ───────────────────────────────────────────────
+model_cache/
+.cache/
+sentence_transformers_cache/
+huggingface_cache/
+
+# ── Streamlit Cache ───────────────────────────────────────────
+streamlit_cache/
+
+# ── Ollama ────────────────────────────────────────────────────
+*.gguf
+*.ggml
+ollama_models/
+
+# ── Screenshots & Generated Reports ───────────────────────────
+screenshots/
+take_screenshots.py
+ui_report.md
+PRODUCT_READINESS_REPORT.md
+
+# ── Temporary Files ───────────────────────────────────────────
+tmp/
+temp/
+*.tmp
+*.temp
+*.bak
+*.swp
+*.swo
+
+# ── Documentation Build ───────────────────────────────────────
+docs/_build/
+docs/site/
+site/
+
+# ── Package Management ────────────────────────────────────────
+Pipfile.lock
+poetry.lock
+
+# ── Profiling ─────────────────────────────────────────────────
+*.prof
+*.lprof
+profile_output/
+
+# ── ML Artifacts ──────────────────────────────────────────────
+*.pkl
+*.pickle
+*.joblib
+*.h5
+*.hdf5
+*.parquet
+*.feather
+wandb/
+mlruns/
+
+# ── NodeJS ────────────────────────────────────────────────────
+node_modules/
+
+# ── GitHub Actions Logs ───────────────────────────────────────
+.github/workflows/*.log
+
+# Embedding cache
+data/embedding_cache/
+embedding_cache/
+
+# Qdrant runtime
+data/qdrant/
