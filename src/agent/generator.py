@@ -206,6 +206,7 @@ class OllamaClient:
         self._gemini_model = cfg.gemini.model
         self._gemini_url = cfg.gemini.api_url
         self._gemini_timeout = cfg.gemini.timeout_seconds
+        self._gemini_debug = cfg.gemini.gemini_debug
 
         self._max_retries = 2
         self._backoff_s   = 1.5
@@ -372,7 +373,7 @@ class OllamaClient:
         max_tokens: int,
     ) -> str:
         if not self._gemini_api_key:
-            raise ValueError("GEMINI_API_KEY is not configured. Please set it in your environment or Streamlit secrets.")
+            return "[Fallback: GEMINI_API_KEY is not configured. Please set it in your environment or Streamlit secrets.]"
 
         url = f"{self._gemini_url}/models/{self._gemini_model}:generateContent?key={self._gemini_api_key}"
         payload = self._build_gemini_payload(messages, temperature, max_tokens)
@@ -390,24 +391,51 @@ class OllamaClient:
                     headers={"Content-Type": "application/json"},
                 )
                 response.raise_for_status()
-                data = response.json()
                 
-                candidates = data.get("candidates", [])
-                if not candidates:
-                    feedback = data.get("promptFeedback", {})
-                    if feedback:
-                        raise RuntimeError(f"Gemini API blocked request: {feedback}")
-                    raise RuntimeError(f"Gemini response has no candidates: {data}")
+                raw_text = response.text
+                if self._gemini_debug:
+                    logger.debug("Raw Gemini response (first 1000 chars): {}", raw_text[:1000])
                 
-                content = candidates[0].get("content", {})
-                parts = content.get("parts", [])
-                if not parts:
-                    raise RuntimeError(f"Gemini candidate has no parts: {content}")
+                try:
+                    data = response.json()
+                except Exception as json_exc:
+                    logger.error("Failed to parse Gemini response JSON: {}. Raw response: {}", json_exc, raw_text)
+                    return f"[Fallback: Failed to decode Gemini response JSON: {json_exc}]"
                 
-                text = parts[0].get("text", "").strip()
-                if not text:
-                    raise RuntimeError("Gemini returned empty text content")
-                return text
+                try:
+                    candidates = data.get("candidates", [])
+                    if not candidates:
+                        feedback = data.get("promptFeedback", {})
+                        if feedback:
+                            return f"[Fallback: Gemini API blocked prompt due to safety or policy: {feedback}]"
+                        return "[Fallback: Gemini response contains no candidates.]"
+                    
+                    candidate = candidates[0]
+                    finish_reason = candidate.get("finishReason")
+                    
+                    if finish_reason == "SAFETY":
+                        return "[Fallback: Gemini response was blocked due to safety settings.]"
+                    
+                    content = candidate.get("content")
+                    if content is None:
+                        return f"[Fallback: Gemini candidate content is missing (finishReason: {finish_reason}).]"
+                    
+                    parts = content.get("parts")
+                    if parts is None or len(parts) == 0:
+                        if finish_reason == "MAX_TOKENS":
+                            return "[Fallback: Gemini response reached maximum tokens with no text generated.]"
+                        return f"[Fallback: Gemini candidate contains no parts (finishReason: {finish_reason}).]"
+                    
+                    text = parts[0].get("text", "").strip()
+                    if not text:
+                        if finish_reason == "MAX_TOKENS":
+                            return "[Fallback: Gemini response was truncated due to token limit.]"
+                        return "[Fallback: Gemini returned empty content.]"
+                    
+                    return text
+                except Exception as parse_exc:
+                    logger.error("Failed to parse Gemini response fields: {}. Raw response: {}", parse_exc, raw_text)
+                    return f"[Fallback: Failed to parse Gemini response: {parse_exc}]"
 
             except httpx.ConnectError as exc:
                 raise ConnectionError(
@@ -433,7 +461,6 @@ class OllamaClient:
                 ) from exc
 
         raise RuntimeError("GeminiClient: all retry attempts exhausted")
-
     def _chat_stream_gemini(
         self,
         messages: list[dict[str, str]],
@@ -443,7 +470,8 @@ class OllamaClient:
         import json as _json
 
         if not self._gemini_api_key:
-            raise ValueError("GEMINI_API_KEY is not configured. Please set it in your environment or Streamlit secrets.")
+            yield "[Fallback: GEMINI_API_KEY is not configured. Please set it in your environment or Streamlit secrets.]"
+            return
 
         url = f"{self._gemini_url}/models/{self._gemini_model}:streamGenerateContent?key={self._gemini_api_key}"
         payload = self._build_gemini_payload(messages, temperature, max_tokens)
@@ -504,12 +532,41 @@ class OllamaClient:
                             try:
                                 chunk_data = _json.loads(obj_str)
                                 candidates = chunk_data.get("candidates", [])
-                                if candidates:
-                                    parts = candidates[0].get("content", {}).get("parts", [])
-                                    if parts:
-                                        token = parts[0].get("text", "")
-                                        if token:
-                                            yield token
+                                if not candidates:
+                                    feedback = chunk_data.get("promptFeedback")
+                                    if feedback:
+                                        yield f" [Fallback: Gemini API blocked prompt: {feedback}]"
+                                        return
+                                    continue
+                                
+                                candidate = candidates[0]
+                                finish_reason = candidate.get("finishReason")
+                                if finish_reason == "SAFETY":
+                                    yield " [Fallback: Gemini stream blocked by safety filters.]"
+                                    return
+                                
+                                content = candidate.get("content")
+                                if content is None:
+                                    if finish_reason == "MAX_TOKENS":
+                                        yield " [Fallback: Gemini stream reached max tokens.]"
+                                        return
+                                    continue
+                                
+                                parts = content.get("parts")
+                                if parts is None or len(parts) == 0:
+                                    if finish_reason == "MAX_TOKENS":
+                                        yield " [Fallback: Gemini stream reached max tokens.]"
+                                        return
+                                    continue
+                                
+                                token = parts[0].get("text", "")
+                                if token:
+                                    yield token
+                                
+                                if finish_reason == "MAX_TOKENS":
+                                    yield " [Fallback: Gemini stream reached max tokens.]"
+                                    return
+                                    
                             except Exception as e:
                                 logger.warning("Failed to parse buffered JSON object in stream: {}", e)
                         else:
@@ -596,7 +653,7 @@ class OllamaClient:
                 temperature=0.0,
                 max_tokens=10,
             )
-            return True, f"Gemini OK — model: {self._gemini_model} — response: '{content[:20]}'"
+            return True, f"Gemini ONLINE — model: {self._gemini_model} — response: '{content[:20]}'"
         except Exception as exc:
             return False, f"Gemini error: {exc}"
 
@@ -848,7 +905,7 @@ class Generator:
         self._cfg        = cfg
         self._ctx        = ContextBuilder()
         self._llm        = GeneratorLLM()
-        self._model_name = cfg.ollama.model
+        self._model_name = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
 
         logger.info("Generator: initialized (model={})", self._model_name)
 
@@ -1286,16 +1343,16 @@ if __name__ == "__main__":
     # -----------------------------------------------------------------------
     # 1. Health check
     # -----------------------------------------------------------------------
-    print("\n🏥 Generator Health Check:")
+    print("\nGenerator Health Check:")
     ok, msg = generator.health_check()
-    status = "✅" if ok else "❌"
+    status = "ONLINE" if ok else "OFFLINE"
     print(f"   {status} {msg}")
     ollama_available = ok
 
     # -----------------------------------------------------------------------
     # 2. ContextBuilder test
     # -----------------------------------------------------------------------
-    print("\n\n📋 ContextBuilder Test:")
+    print("\n\nContextBuilder Test:")
     ctx = ContextBuilder()
     mock_items = [
         EvidenceItem(
@@ -1329,7 +1386,7 @@ if __name__ == "__main__":
     # -----------------------------------------------------------------------
     # 3. No-evidence fallback test (LLM NOT required)
     # -----------------------------------------------------------------------
-    print("\n\n🚫 No-Evidence Fallback Test (LLM not called):")
+    print("\n\nNo-Evidence Fallback Test (LLM not called):")
     empty_retrieval = RetrievalResult(
         merged_evidence=[],
         tool_results=[],
@@ -1345,21 +1402,21 @@ if __name__ == "__main__":
     print(f"   Response:    {result_empty.response[:120]}...")
     assert result_empty.is_fallback, "No-evidence should trigger fallback"
     assert not result_empty.citations, "Fallback should have no citations"
-    print("   ✅ No-evidence fallback works correctly")
+    print("   No-evidence fallback works correctly")
 
     # -----------------------------------------------------------------------
     # 4. Full generation test (requires Ollama)
     # -----------------------------------------------------------------------
     if not ollama_available:
-        print("\n\n⚠️  Skipping LLM generation tests — Ollama not available")
+        print("\n\nSkipping LLM generation tests -- Ollama not available")
         print("   Start Ollama with: ollama serve")
         print(f"   Load model with:  ollama pull {generator._model_name}")
     else:
-        print("\n\n🤖 Full Generation Test (Ollama required):")
+        print("\n\nFull Generation Test (Ollama required):")
         mock_retrieval = make_retrieval([
             (
-                "DRUG INTERACTION: Warfarin ↔ Aspirin\n"
-                "Severity: ⚠️ MAJOR\n"
+                "DRUG INTERACTION: Warfarin <-> Aspirin\n"
+                "Severity: MAJOR\n"
                 "Mechanism: Additive pharmacodynamic effect. Aspirin inhibits platelet COX-1 "
                 "and can displace warfarin from albumin binding.\n"
                 "Clinical Effect: Significantly increased risk of major bleeding events.\n"
@@ -1397,7 +1454,7 @@ if __name__ == "__main__":
         # -----------------------------------------------------------------------
         # 5. Retry generation test
         # -----------------------------------------------------------------------
-        print("\n\n🔄 Retry Generation Test:")
+        print("\n\nRetry Generation Test:")
         result_retry = generator.generate(
             query=test_query,
             retrieval_result=mock_retrieval,
@@ -1419,7 +1476,7 @@ if __name__ == "__main__":
         # -----------------------------------------------------------------------
         # 6. Citation extraction test
         # -----------------------------------------------------------------------
-        print("\n\n📎 Citation Extraction Test:")
+        print("\n\nCitation Extraction Test:")
         fake_response = (
             "Warfarin and aspirin combination is a MAJOR interaction [Evidence 1]. "
             "The mechanism involves both pharmacodynamic and pharmacokinetic effects [Evidence 1]. "
@@ -1430,12 +1487,12 @@ if __name__ == "__main__":
         print(f"   Citations used: {citations_used}")
         assert "MediGuard Drug Database" in citations_used
         assert "WHO Guidelines 2024" in citations_used
-        print("   ✅ Citation extraction working correctly")
+        print("   Citation extraction working correctly")
 
     # -----------------------------------------------------------------------
     # 7. GenerationResult properties test
     # -----------------------------------------------------------------------
-    print("\n\n📊 GenerationResult Properties Test:")
+    print("\n\nGenerationResult Properties Test:")
     mock_result = GenerationResult(
         response_text="This is a test response about warfarin therapy.",
         query="test query", model_used="qwen2.5",
@@ -1449,7 +1506,7 @@ if __name__ == "__main__":
     print(f"   short_summary: {mock_result.short_summary}")
     assert mock_result.response_word_count == 8
     assert not mock_result.is_retry
-    print("   ✅ GenerationResult properties OK")
+    print("   GenerationResult properties OK")
 
     print("\n" + "=" * 70)
-    print("✅ Generator standalone test suite complete")
+    print("Generator standalone test suite complete")

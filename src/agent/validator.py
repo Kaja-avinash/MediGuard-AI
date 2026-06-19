@@ -790,6 +790,7 @@ class LLMValidator:
         self._gemini_model = cfg.gemini.model
         self._gemini_url = cfg.gemini.api_url
         self._gemini_timeout = cfg.gemini.timeout_seconds
+        self._gemini_debug = cfg.gemini.gemini_debug
 
     def critique(
         self,
@@ -911,13 +912,44 @@ class LLMValidator:
             )
             resp.raise_for_status()
             
-            data = resp.json()
-            candidates = data.get("candidates", [])
-            if not candidates:
-                logger.debug("LLMValidator: empty candidates in Gemini response")
+            raw_text = resp.text
+            if self._gemini_debug:
+                logger.debug("Raw Gemini critique response (first 1000 chars): {}", raw_text[:1000])
+
+            try:
+                data = resp.json()
+            except Exception as json_exc:
+                logger.error("LLMValidator: failed to decode JSON: {}. Raw response: {}", json_exc, raw_text)
                 return []
-                
-            critique_text = candidates[0].get("content", {}).get("parts", [])[0].get("text", "").strip()
+
+            critique_text = ""
+            try:
+                candidates = data.get("candidates", [])
+                if not candidates:
+                    feedback = data.get("promptFeedback", {})
+                    logger.debug("LLMValidator: empty candidates in Gemini response. Prompt feedback: {}. Raw response: {}", feedback, raw_text)
+                    return []
+
+                candidate = candidates[0]
+                finish_reason = candidate.get("finishReason")
+                if finish_reason == "SAFETY":
+                    logger.debug("LLMValidator: Gemini critique response blocked by safety filters. Raw response: {}", raw_text)
+                    return []
+
+                content_obj = candidate.get("content")
+                if content_obj is None:
+                    logger.debug("LLMValidator: empty content in Gemini response (finishReason: {}). Raw response: {}", finish_reason, raw_text)
+                    return []
+
+                parts = content_obj.get("parts")
+                if parts is None or len(parts) == 0:
+                    logger.debug("LLMValidator: empty parts in Gemini response (finishReason: {}). Raw response: {}", finish_reason, raw_text)
+                    return []
+
+                critique_text = parts[0].get("text", "").strip()
+            except Exception as parse_exc:
+                logger.error("LLMValidator: parsing fields failed: {}. Raw response: {}", parse_exc, raw_text)
+                return []
 
             critique_latency = (time.perf_counter() - t0) * 1000
             prompt_tokens = len(prompt_text) // 4

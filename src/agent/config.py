@@ -200,6 +200,9 @@ class GeminiConfig:
     api_url: str = field(
         default_factory=lambda: _env_str("GEMINI_API_URL", "https://generativelanguage.googleapis.com/v1beta")
     )
+    gemini_debug: bool = field(
+        default_factory=lambda: _env_bool("GEMINI_DEBUG", False)
+    )
 
     @property
     def is_configured(self) -> bool:

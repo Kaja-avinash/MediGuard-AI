@@ -175,9 +175,11 @@ def _get_health_status() -> dict[str, tuple[bool, str]]:
         _, results = orch.health_check()
         return results
     except Exception as exc:
+        cfg = get_cached_config()
+        provider_display = "Gemini" if cfg.llm_provider == "gemini" else "Ollama"
         return {
             "system": (False, str(exc)),
-            "generator": (False, "Ollama unavailable"),
+            "generator": (False, f"{provider_display} unavailable"),
             "tool_sqlite": (False, "Not initialized"),
             "tool_vector_search": (False, "Not initialized"),
             "tool_web_search": (False, "Not initialized"),
@@ -300,22 +302,40 @@ def run_query(query: str) -> None:
     qdrant_ok = health.get("tool_vector_search", (False, ""))[0]
     sqlite_ok = health.get("tool_sqlite", (False, ""))[0]
 
-    # SCENARIO: Both Ollama and Qdrant are offline
+    cfg = get_cached_config()
+    provider = cfg.llm_provider
+    model_name = cfg.gemini.model if provider == "gemini" else cfg.ollama.model
+    provider_title = "Gemini" if provider == "gemini" else "Ollama"
+
+    # SCENARIO: Both LLM and Qdrant are offline
     if not gen_ok and not qdrant_ok:
         timestamp = datetime.now().strftime("%H:%M")
-        system_unavailable_text = (
-            "### ❌ Clinical Analysis System Unavailable\n\n"
-            "The MediGuard AI clinical pipeline is currently offline because essential services are unavailable.\n\n"
-            "**Required Services Status**:\n"
-            "- **Ollama (LLM)**: Offline 🔴\n"
-            "- **Qdrant (Vector DB)**: Offline 🔴\n\n"
-            "**Actionable Recovery Instructions**:\n"
-            "1. **Start Ollama service** by running in your terminal:\n"
-            "   `ollama serve`\n"
-            "2. **Download required LLM model**:\n"
-            "   `ollama pull qwen2.5`\n"
-            "3. **Ensure Qdrant is running** (start Docker container or local server)."
-        )
+        if provider == "gemini":
+            system_unavailable_text = (
+                "### ❌ Clinical Analysis System Unavailable\n\n"
+                "The MediGuard AI clinical pipeline is currently offline because essential services are unavailable or misconfigured.\n\n"
+                "**Required Services Status**:\n"
+                f"- **Gemini API ({model_name})**: Offline 🔴\n"
+                "- **Qdrant (Vector DB)**: Offline 🔴\n\n"
+                "**Actionable Recovery Instructions**:\n"
+                "1. **Check Gemini API Config**: Ensure your `GEMINI_API_KEY` is set correctly in your `.env` file or secrets.\n"
+                "2. **Check Internet Connectivity**: The Gemini API requires a connection to Google's servers.\n"
+                "3. **Ensure Qdrant is running** (start Docker container or local server)."
+            )
+        else:
+            system_unavailable_text = (
+                "### ❌ Clinical Analysis System Unavailable\n\n"
+                "The MediGuard AI clinical pipeline is currently offline because essential services are unavailable.\n\n"
+                "**Required Services Status**:\n"
+                f"- **Ollama (LLM: {model_name})**: Offline 🔴\n"
+                "- **Qdrant (Vector DB)**: Offline 🔴\n\n"
+                "**Actionable Recovery Instructions**:\n"
+                "1. **Start Ollama service** by running in your terminal:\n"
+                "   `ollama serve`\n"
+                f"2. **Download required LLM model**:\n"
+                f"   `ollama pull {model_name}`\n"
+                "3. **Ensure Qdrant is running** (start Docker container or local server)."
+            )
         st.session_state.messages.append({
             "role": "assistant",
             "content": system_unavailable_text,
@@ -323,10 +343,10 @@ def run_query(query: str) -> None:
             "model": "system-unavailable",
             "confidence": None,
         })
-        _push_activity("ERROR", "Both Ollama and Qdrant are offline.")
+        _push_activity("ERROR", f"Both {provider_title} and Qdrant are offline.")
         return
 
-    # SCENARIO: Ollama offline, Qdrant/SQLite online -> Degraded mode structured fallback
+    # SCENARIO: Generator offline, Qdrant/SQLite online -> Degraded mode structured fallback
     if not gen_ok:
         timestamp = datetime.now().strftime("%H:%M")
         _push_activity("QUERY", f"Processing (degraded mode): {query[:60]}...")
@@ -356,14 +376,24 @@ def run_query(query: str) -> None:
             else:
                 evidence_text = "*No clinical evidence could be retrieved.*"
                 
+            if provider == "gemini":
+                recovery_instructions = (
+                    f"- Ensure your Gemini API configurations are correct (model: {model_name}).\n"
+                    "- Verify your internet connection to Google's API servers."
+                )
+            else:
+                recovery_instructions = (
+                    "- Ensure Ollama is running (`ollama serve`).\n"
+                    f"- Make sure the required model is pulled (`ollama pull {model_name}`)."
+                )
+
             fallback_text = (
                 "### ⚠️ [DEGRADED MODE] Structured Clinical Evidence Summary\n\n"
-                "The clinical generation service (Ollama) is currently **offline**. "
+                f"The clinical generation service ({provider_title}) is currently **offline**. "
                 "Below is the raw retrieved clinical evidence for your query:\n\n"
                 f"{evidence_text}\n\n"
                 "**System Recovery Instructions**:\n"
-                "- Ensure Ollama is running (`ollama serve`).\n"
-                "- Make sure the required model is pulled (`ollama pull qwen2.5`)."
+                f"{recovery_instructions}"
             )
             
             # Step 4: Construct Turn
@@ -376,7 +406,7 @@ def run_query(query: str) -> None:
                 validation_result=ValidationResult(
                     overall_confidence=0.5,
                     verdict=ValidationVerdict.WARN,
-                    explanation="Ollama offline. Running in degraded fallback mode.",
+                    explanation=f"{provider_title} offline. Running in degraded fallback mode.",
                 ),
                 metadata={
                     "model_used": "fallback-degraded",
@@ -451,7 +481,9 @@ def run_query(query: str) -> None:
         if val is not None:
             confidence = float(getattr(val, "overall_confidence", 0.0) or 0.0)
 
-        model_used = meta.get("model_used", "qwen2.5")
+        cfg = get_cached_config()
+        default_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
+        model_used = meta.get("model_used", default_model)
         timestamp = datetime.now().strftime("%H:%M")
 
         st.session_state.messages.append({
@@ -766,6 +798,9 @@ def html_assistant_bubble(
     model: str = "qwen2.5",
     confidence: float | None = None,
 ) -> str:
+    if model == "qwen2.5":
+        cfg = get_cached_config()
+        model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
     if confidence is not None and confidence > 0:
         if confidence >= 0.75:
             conf_badge = '<span class="chip chip-teal" style="font-size:0.65rem;">✓ VALIDATED</span>'
@@ -847,6 +882,8 @@ color:var(--text-muted);margin-bottom:10px;">{_safe(label)}</div>
 
 def html_trace_horizontal(meta: dict[str, Any], verdict: str, confidence: float) -> str:
     """Horizontal workflow timeline — Router → Executor → Generator → Validator → Orchestrator."""
+    cfg = get_cached_config()
+    default_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
     stages = [
         {
             "name": "Router",
@@ -867,7 +904,7 @@ def html_trace_horizontal(meta: dict[str, Any], verdict: str, confidence: float)
             "letter": "G",
             "status": "SUCCESS",
             "latency": meta.get("generation_latency_ms", 0),
-            "detail": meta.get("model_used", "qwen2.5"),
+            "detail": meta.get("model_used", default_model),
         },
         {
             "name": "Validator",
@@ -1043,6 +1080,8 @@ PAGES = [
 
 
 def render_sidebar() -> None:
+    cfg = get_cached_config()
+    provider_display = "Gemini" if cfg.llm_provider == "gemini" else "Ollama"
     health = _get_health_status()
     gen_ok, gen_msg = health.get("generator", (False, ""))
     qdrant_ok, qdrant_msg = health.get("tool_vector_search", (False, ""))
@@ -1132,7 +1171,7 @@ def render_sidebar() -> None:
 </div>
 <div style="display:flex;flex-direction:column;gap:10px;">
 <div style="display:flex;justify-content:space-between;align-items:center;">
-<span style="font-size:0.75rem;color:var(--text-secondary);font-weight:500;">LLM (Ollama)</span>
+<span style="font-size:0.75rem;color:var(--text-secondary);font-weight:500;">LLM ({provider_display})</span>
 <span style="font-size:0.72rem;font-weight:800;color:{llm_color};">{llm_status}</span>
 </div>
 <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -1159,18 +1198,29 @@ def render_sidebar() -> None:
 </div>
 """)
             if not gen_ok:
-                if "model" in gen_msg.lower() and "not found" in gen_msg.lower():
-                    rhtml("""
-<div class="glass-card" style="margin: 0 16px 8px; padding: 10px 12px !important; border-left: 3px solid var(--orange);">
-    <div style="font-size: 0.72rem; font-weight: 800; color: var(--orange); margin-bottom: 4px; text-transform: uppercase;">LLM Model Missing</div>
+                model_name = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
+                if cfg.llm_provider == "gemini":
+                    rhtml(f"""
+<div class="glass-card" style="margin: 0 16px 8px; padding: 10px 12px !important; border-left: 3px solid var(--crimson);">
+    <div style="font-size: 0.72rem; font-weight: 800; color: var(--crimson); margin-bottom: 4px; text-transform: uppercase;">Gemini Offline / Error</div>
     <div style="font-size: 0.68rem; color: var(--text-secondary); line-height: 1.45;">
-        Pull the required model in your terminal:<br>
-        <code style="background: rgba(0,0,0,0.4); padding: 2px 4px; border-radius: 4px; color: var(--lavender); font-family: var(--font-mono); font-size: 0.65rem; display: inline-block; margin-top: 4px; word-break: break-all;">ollama pull qwen2.5</code>
+        Verify your internet connection and check if <code>GEMINI_API_KEY</code> is correctly set in your environment or secrets.
     </div>
 </div>
 """)
                 else:
-                    rhtml("""
+                    if "model" in gen_msg.lower() and "not found" in gen_msg.lower():
+                        rhtml(f"""
+<div class="glass-card" style="margin: 0 16px 8px; padding: 10px 12px !important; border-left: 3px solid var(--orange);">
+    <div style="font-size: 0.72rem; font-weight: 800; color: var(--orange); margin-bottom: 4px; text-transform: uppercase;">LLM Model Missing</div>
+    <div style="font-size: 0.68rem; color: var(--text-secondary); line-height: 1.45;">
+        Pull the required model in your terminal:<br>
+        <code style="background: rgba(0,0,0,0.4); padding: 2px 4px; border-radius: 4px; color: var(--lavender); font-family: var(--font-mono); font-size: 0.65rem; display: inline-block; margin-top: 4px; word-break: break-all;">ollama pull {model_name}</code>
+    </div>
+</div>
+""")
+                    else:
+                        rhtml(f"""
 <div class="glass-card" style="margin: 0 16px 8px; padding: 10px 12px !important; border-left: 3px solid var(--crimson);">
     <div style="font-size: 0.72rem; font-weight: 800; color: var(--crimson); margin-bottom: 4px; text-transform: uppercase;">Ollama Offline</div>
     <div style="font-size: 0.68rem; color: var(--text-secondary); line-height: 1.45;">
@@ -1425,6 +1475,9 @@ and validate it for accuracy before presenting it to you.
 </div>
 """)
 
+    cfg = get_cached_config()
+    active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
+
     # Render conversation history
     num_messages = len(st.session_state.messages)
     for idx, msg in enumerate(st.session_state.messages):
@@ -1438,7 +1491,7 @@ and validate it for accuracy before presenting it to you.
             rhtml(html_assistant_bubble(
                 msg["content"],
                 msg.get("timestamp", ""),
-                msg.get("model", "qwen2.5"),
+                msg.get("model", active_model),
                 msg.get("confidence"),
             ))
             # Render evidence/validation/metadata/trace beneath the bubble
@@ -1767,10 +1820,13 @@ color:var(--orange);margin-bottom:16px;">Constraint Checks</div>
         # Additional metadata
         n_retries = meta.get("n_retries", 0)
         attempt_note = f"Validated on attempt {n_retries + 1}" if n_retries > 0 else "Validated on first attempt"
+        cfg = get_cached_config()
+        default_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
+        model_used = meta.get('model_used', default_model)
         rhtml(f"""
 <div style="margin-top:20px;padding:14px;background:rgba(139,92,246,0.05);
 border:1px solid var(--line-purple);border-radius:10px;font-size:0.8rem;color:var(--text-secondary);">
-ℹ️ {_safe(attempt_note)} — {_safe(meta.get('model_used', 'qwen2.5'))} model
+ℹ️ {_safe(attempt_note)} — {_safe(model_used)} model
 </div>
 """)
 
@@ -2092,12 +2148,15 @@ def render_metadata_page() -> None:
 
     meta = _turn_meta(turn)
 
+    cfg = get_cached_config()
+    active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
+
     rows = [
         ("Turn ID", str(getattr(turn, "turn_id", meta.get("turn_id", "—")))),
         ("Session ID", str(getattr(turn, "session_id", "—"))),
         ("Turn Number", str(getattr(turn, "turn_number", "—"))),
         ("Intent", str(meta.get("intent", "clinical_query"))),
-        ("Model Used", str(meta.get("model_used", "qwen2.5"))),
+        ("Model Used", str(meta.get("model_used", active_model))),
         ("Retries", str(meta.get("n_retries", 0))),
         ("Total Latency", _display_latency(meta.get("total_latency_ms", 0))),
         ("Routing Latency", _display_latency(meta.get("routing_latency_ms", 0))),

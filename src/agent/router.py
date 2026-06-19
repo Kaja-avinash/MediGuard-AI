@@ -283,6 +283,7 @@ class RouterLLM:
         self._gemini_model = cfg.gemini.model
         self._gemini_url = cfg.gemini.api_url
         self._gemini_timeout = cfg.gemini.timeout_seconds
+        self._gemini_debug = cfg.gemini.gemini_debug
 
     def route(self, query: str) -> dict[str, Any] | None:
         """
@@ -408,13 +409,44 @@ class RouterLLM:
 
             elapsed_ms = (time.perf_counter() - t0) * 1000
 
-            data = response.json()
-            candidates = data.get("candidates", [])
-            if not candidates:
-                logger.warning("RouterLLM: empty candidates in Gemini response")
+            raw_text = response.text
+            if self._gemini_debug:
+                logger.debug("Raw Gemini router response (first 1000 chars): {}", raw_text[:1000])
+
+            try:
+                data = response.json()
+            except Exception as json_exc:
+                logger.error("RouterLLM: failed to decode JSON: {}. Raw response: {}", json_exc, raw_text)
                 return None
-            
-            content = candidates[0].get("content", {}).get("parts", [])[0].get("text", "")
+
+            content = ""
+            try:
+                candidates = data.get("candidates", [])
+                if not candidates:
+                    feedback = data.get("promptFeedback", {})
+                    logger.warning("RouterLLM: empty candidates in Gemini response. Prompt feedback: {}. Raw response: {}", feedback, raw_text)
+                    return None
+
+                candidate = candidates[0]
+                finish_reason = candidate.get("finishReason")
+                if finish_reason == "SAFETY":
+                    logger.warning("RouterLLM: Gemini response blocked by safety filters. Raw response: {}", raw_text)
+                    return None
+
+                content_obj = candidate.get("content")
+                if content_obj is None:
+                    logger.warning("RouterLLM: empty content in Gemini response (finishReason: {}). Raw response: {}", finish_reason, raw_text)
+                    return None
+
+                parts = content_obj.get("parts")
+                if parts is None or len(parts) == 0:
+                    logger.warning("RouterLLM: empty parts in Gemini response (finishReason: {}). Raw response: {}", finish_reason, raw_text)
+                    return None
+
+                content = parts[0].get("text", "")
+            except Exception as parse_exc:
+                logger.error("RouterLLM: parsing fields failed: {}. Raw response: {}", parse_exc, raw_text)
+                return None
 
             # Estimate and log tokens
             prompt_tokens = (len(system_prompt) + len(user_message)) // 4
@@ -425,7 +457,7 @@ class RouterLLM:
             )
 
             if not content:
-                logger.warning("RouterLLM: empty content in Gemini response")
+                logger.warning("RouterLLM: empty text content in Gemini response")
                 return None
 
             # Parse and validate JSON from the response
@@ -524,7 +556,7 @@ class RouterLLM:
         reasoning = str(raw_json.get("reasoning", "")).strip()
 
         return {
-            "intent":          intent,
+            "intent":          intent_str,
             "tools":           valid_tools,
             "rewritten_query": rewritten,
             "reasoning":       reasoning,
