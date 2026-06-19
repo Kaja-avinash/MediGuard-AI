@@ -563,7 +563,25 @@ class RouterLLM:
         }
 
     def health_check(self) -> tuple[bool, str]:
-        """Test Ollama connectivity without a full routing call."""
+        """Test LLM provider connectivity without a full routing call."""
+        if self._provider == "gemini":
+            if not self._gemini_api_key:
+                return False, "Gemini API key is not configured"
+            try:
+                url = f"{self._gemini_url}/models/{self._gemini_model}:generateContent?key={self._gemini_api_key}"
+                resp = httpx.post(
+                    url,
+                    json={
+                        "contents": [{"role": "user", "parts": [{"text": "ping"}]}],
+                        "generationConfig": {"maxOutputTokens": 5, "temperature": 0.0},
+                    },
+                    timeout=8.0,
+                )
+                resp.raise_for_status()
+                return True, f"Gemini reachable — model: {self._gemini_model}"
+            except Exception as exc:
+                return False, f"Gemini unreachable: {exc}"
+
         try:
             resp = httpx.post(
                 self._endpoint,
@@ -922,7 +940,8 @@ class Router:
         self._rewriter = QueryRewriter()
         self._scorer   = ConfidenceScorer()
         self._cfg      = get_config()
-        logger.info("Router: initialized (LLM=Qwen2.5, fallback=keyword-heuristic)")
+        active_model = self._cfg.gemini.model if self._cfg.llm_provider == "gemini" else self._cfg.ollama.model
+        logger.info("Router: initialized (LLM={}, fallback=keyword-heuristic)", active_model)
 
     # -----------------------------------------------------------------------
     # PUBLIC INTERFACE

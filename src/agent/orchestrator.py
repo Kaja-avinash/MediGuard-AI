@@ -550,11 +550,12 @@ class Orchestrator:
         self._validator  = get_validator()
         self._max_retries = cfg.agent.max_retries
 
+        active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
         logger.info(
             "Orchestrator: initialized — max_retries={} parallel={} model={}",
             self._max_retries,
             cfg.agent.parallel_tools,
-            cfg.ollama.model,
+            active_model,
         )
 
     # -----------------------------------------------------------------------
@@ -827,12 +828,14 @@ class Orchestrator:
                 trace.add_error_step(str(exc), f"Generator (attempt {attempt})")
                 # Return a synthetic failed GenerationResult
                 from src.agent.generator import GenerationResult as GR
+                provider_display = "Gemini" if cfg.llm_provider == "gemini" else "Ollama"
+                active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
                 gen_result = GR(
                     response=(
-                        "⚠️ **Generation Error** — the AI model encountered an unexpected error. "
-                        "Please ensure Ollama is running and retry."
+                        f"⚠️ **Generation Error** — the AI model encountered an unexpected error. "
+                        f"Please ensure {provider_display} is running/accessible and retry."
                     ),
-                    query=query, model_used=plan.metadata.get("model", "qwen2.5"),
+                    query=query, model_used=plan.metadata.get("model", active_model),
                     evidence_count=retrieval.evidence_count, attempt_number=attempt,
                     latency_ms=gen_latency, prompt_chars=len(query),
                     response_chars=0, success=False, is_fallback=True, citations=[],
@@ -1158,14 +1161,13 @@ if __name__ == "__main__":
     print("\n\n🔄 RetryManager Test:")
     retry_mgr = RetryManager(max_retries=2)
 
-    # Simulate RETRY, RETRY, PASS sequence
-    from src.agent.generator import GenerationResult as GR
-    from src.agent.models import ValidationResult, ValidationVerdict
+    cfg = get_config()
+    active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
 
     def make_mock_attempt(confidence: float, verdict: ValidationVerdict, attempt_n: int):
         gen = GR(
             response_text=f"Response attempt {attempt_n}",
-            query="test", model_used="qwen2.5",
+            query="test", model_used=active_model,
             evidence_count=2, attempt_number=attempt_n,
             generation_latency_ms=800.0, prompt_chars=1000, response_chars=200,
             success=True, is_fallback=False, cited_sources=["Source 1"],

@@ -503,6 +503,18 @@ class ToolPlan(BaseModel):
         return unique_tools
 
 
+def _get_default_model() -> str:
+    try:
+        from src.agent.config import get_config
+        cfg = get_config()
+        if cfg.llm_provider == "gemini":
+            return cfg.gemini.model
+        else:
+            return cfg.ollama.model
+    except Exception:
+        return "qwen2.5"
+
+
 class GenerationResult(BaseModel):
     """
     Wraps the LLM's response with metadata needed for validation and UI.
@@ -567,7 +579,7 @@ class GenerationResult(BaseModel):
 
     # --- Model Stats ---
     model_used: str = Field(
-        default="qwen2.5",
+        default_factory=_get_default_model,
     )
 
     success: bool = Field(
@@ -791,7 +803,7 @@ class AgentTrace(BaseModel):
     tool_results: list[ToolResult] = Field(default_factory=list)
     merged_evidence: list[EvidenceItem] = Field(default_factory=list)
     generated_response: str = Field(default="")
-    model_used: str = Field(default="qwen2.5")
+    model_used: str = Field(default_factory=_get_default_model)
     validation_history: list[ValidationResult] = Field(default_factory=list)
     final_verdict: ValidationVerdict | None = Field(default=None)
     retry_count: int = Field(default=0, ge=0)

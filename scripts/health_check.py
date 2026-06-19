@@ -127,25 +127,128 @@ class ComponentReport:
 # ===========================================================================
 
 class OllamaChecker:
-    """Checks Ollama LLM server connectivity, model presence, and inference."""
+    """Checks LLM server connectivity, model presence, and inference for the configured provider."""
 
     def __init__(self, base_url: str = "http://localhost:11434", quick: bool = False):
         self._base_url = base_url
         self._quick    = quick
 
     def run(self) -> ComponentReport:
+        try:
+            from src.agent.config import get_config
+            cfg = get_config()
+            provider = cfg.llm_provider
+        except Exception:
+            provider = "ollama"
+            cfg = None
+
+        if provider == "gemini":
+            return self._run_gemini(cfg)
+        else:
+            return self._run_ollama(cfg)
+
+    def _run_gemini(self, cfg) -> ComponentReport:
+        report = ComponentReport("Gemini / LLM")
+        t0 = time.perf_counter()
+        
+        if not cfg or not cfg.gemini.api_key:
+            report.results.append(CheckResult(
+                "Gemini", "API Key Config", FAIL,
+                "Gemini API key is not configured in .env",
+                remedy="Set GEMINI_API_KEY in your .env file",
+            ))
+            return report
+            
+        model = cfg.gemini.model
+        url = f"{cfg.gemini.api_url}/models/{model}:generateContent?key={cfg.gemini.api_key}"
+        
+        # 1. Connectivity & Model Availability
+        try:
+            import httpx
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": "Reply with only: OK"}]}],
+                "generationConfig": {"maxOutputTokens": 5, "temperature": 0.0},
+            }
+            resp = httpx.post(url, json=payload, timeout=8)
+            ms = (time.perf_counter() - t0) * 1000
+            
+            if resp.status_code == 200:
+                report.results.append(CheckResult(
+                    "Gemini", f"Model ({model})", PASS,
+                    f"Gemini API reachable and model '{model}' available",
+                    f"HTTP 200", ms,
+                ))
+            else:
+                report.results.append(CheckResult(
+                    "Gemini", f"Model ({model})", FAIL,
+                    f"Unexpected HTTP status {resp.status_code}: {resp.text[:100]}",
+                    remedy="Check your Gemini API key and model setting",
+                ))
+                return report
+        except Exception as exc:
+            ms = (time.perf_counter() - t0) * 1000
+            report.results.append(CheckResult(
+                "Gemini", f"Model ({model})", FAIL,
+                f"Cannot reach Gemini: {exc}",
+                remedy="Check internet connection and API configuration",
+            ))
+            return report
+            
+        # 2. Inference test (skip in quick mode)
+        if self._quick:
+            report.results.append(CheckResult(
+                "Gemini", "Inference Test", SKIP, "Skipped in quick mode"
+            ))
+            return report
+            
+        try:
+            data = resp.json()
+            candidates = data.get("candidates", [])
+            if candidates:
+                candidate = candidates[0]
+                content = candidate.get("content", {}).get("parts", [{}])[0].get("text", "")
+                if content.strip():
+                    report.results.append(CheckResult(
+                        "Gemini", "Inference Test", PASS,
+                        "LLM inference check passed",
+                        f"Response: '{content.strip()}'", ms,
+                    ))
+                else:
+                    report.results.append(CheckResult(
+                        "Gemini", "Inference Test", WARNING,
+                        f"Empty response text received (finishReason: {candidate.get('finishReason')})"
+                    ))
+            else:
+                report.results.append(CheckResult(
+                    "Gemini", "Inference Test", FAIL,
+                    "No candidates in response",
+                    remedy="Check API limits or safety settings",
+                ))
+        except Exception as exc:
+            report.results.append(CheckResult(
+                "Gemini", "Inference Test", FAIL,
+                f"Parsing inference response failed: {exc}"
+            ))
+            
+        return report
+
+    def _run_ollama(self, cfg) -> ComponentReport:
+        base_url = cfg.ollama.base_url if cfg else self._base_url
+        model_name = cfg.ollama.model if cfg else "qwen2.5"
+        fallback_model = cfg.ollama.fallback_model if cfg else "qwen2.5:7b"
+        
         report = ComponentReport("Ollama / LLM")
         t0 = time.perf_counter()
 
         # 1. Connectivity
         try:
             import httpx
-            resp = httpx.get(f"{self._base_url}/", timeout=5)
+            resp = httpx.get(f"{base_url}/", timeout=5)
             ms   = (time.perf_counter() - t0) * 1000
             if resp.status_code == 200:
                 report.results.append(CheckResult(
                     "Ollama", "Server Connectivity", PASS,
-                    f"Ollama server reachable at {self._base_url}",
+                    f"Ollama server reachable at {base_url}",
                     f"HTTP {resp.status_code}", ms,
                 ))
             else:
@@ -168,37 +271,38 @@ class OllamaChecker:
         try:
             import httpx
             t1   = time.perf_counter()
-            resp = httpx.get(f"{self._base_url}/api/tags", timeout=8)
+            resp = httpx.get(f"{base_url}/api/tags", timeout=8)
             ms   = (time.perf_counter() - t1) * 1000
             models = [m["name"] for m in resp.json().get("models", [])]
 
-            target_models  = ["qwen2.5", "qwen2.5:latest"]
+            target_models  = [model_name, f"{model_name}:latest"]
             found_model    = next((m for m in models if any(t in m for t in target_models)), None)
-            fallback_model = models[0] if models else None
+            fallback_found = next((m for m in models if fallback_model in m), None) if not found_model else None
+            actual_fallback = fallback_found or (models[0] if models else None)
 
             if found_model:
                 report.results.append(CheckResult(
-                    "Ollama", "Model (Qwen2.5)", PASS,
-                    f"Qwen2.5 available: {found_model}",
+                    "Ollama", f"Model ({model_name})", PASS,
+                    f"{model_name} available: {found_model}",
                     f"Installed models: {', '.join(models[:3])}", ms,
                 ))
-            elif fallback_model:
+            elif actual_fallback:
                 report.results.append(CheckResult(
-                    "Ollama", "Model (Qwen2.5)", WARNING,
-                    f"Qwen2.5 not found — using fallback: {fallback_model}",
+                    "Ollama", f"Model ({model_name})", WARNING,
+                    f"{model_name} not found — using fallback: {actual_fallback}",
                     f"Available: {', '.join(models)}",
-                    remedy="Run: ollama pull qwen2.5",
+                    remedy=f"Run: ollama pull {model_name}",
                 ))
             else:
                 report.results.append(CheckResult(
-                    "Ollama", "Model (Qwen2.5)", FAIL,
+                    "Ollama", f"Model ({model_name})", FAIL,
                     "No models installed",
-                    remedy="Run: ollama pull qwen2.5",
+                    remedy=f"Run: ollama pull {model_name}",
                 ))
                 return report
         except Exception as exc:
             report.results.append(CheckResult(
-                "Ollama", "Model (Qwen2.5)", FAIL, f"Cannot list models: {exc}"
+                "Ollama", f"Model ({model_name})", FAIL, f"Cannot list models: {exc}"
             ))
             return report
 
@@ -213,13 +317,13 @@ class OllamaChecker:
             import httpx
             t2       = time.perf_counter()
             payload  = {
-                "model": found_model or "qwen2.5",
+                "model": found_model or actual_fallback or model_name,
                 "messages": [{"role": "user", "content": "Reply with only: OK"}],
                 "stream": False,
                 "options": {"num_predict": 5, "temperature": 0},
             }
             resp = httpx.post(
-                f"{self._base_url}/api/chat",
+                f"{base_url}/api/chat",
                 json=payload, timeout=60,
             )
             ms       = (time.perf_counter() - t2) * 1000

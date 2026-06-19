@@ -860,7 +860,7 @@ class LLMValidator:
             return issues[:5]  # Cap at 5 to avoid overwhelming the feedback
 
         except (httpx.ConnectError, httpx.TimeoutException):
-            logger.debug("LLMValidator: Ollama unavailable for critique — skipping")
+            logger.debug("LLMValidator: {} unavailable for critique — skipping", self._provider.capitalize())
             return []
         except Exception as exc:
             logger.debug("LLMValidator: critique failed: {} — skipping", exc)
@@ -1513,8 +1513,10 @@ if __name__ == "__main__":
         is_fallback: bool = False,
         attempt: int = 1,
     ) -> GenerationResult:
+        cfg = get_config()
+        active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
         return GenerationResult(
-            response_text=response, query=query, model_used="qwen2.5",
+            response_text=response, query=query, model_used=active_model,
             evidence_count=evidence_count, attempt_number=attempt,
             generation_latency_ms=1000.0, prompt_chars=2000, response_chars=len(response),
             success=True, is_fallback=is_fallback,

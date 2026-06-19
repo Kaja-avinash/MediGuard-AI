@@ -730,9 +730,10 @@ class GeneratorLLM:
             validation_feedback=validation_feedback,
         )
 
+        active_model = self._cfg.gemini.model if self._cfg.llm_provider == "gemini" else self._cfg.ollama.model
         logger.debug(
             "GeneratorLLM: calling model='{}' attempt={} temp={} messages={}",
-            self._cfg.ollama.model, attempt_number,
+            active_model, attempt_number,
             self._temperature, len(messages),
         )
 
@@ -977,10 +978,12 @@ class Generator:
                 validation_feedback=validation_feedback,
             )
         except ConnectionError as exc:
-            logger.error("Generator: Ollama unavailable: {}", exc)
+            provider_name = "Gemini" if self._cfg.llm_provider == "gemini" else "Ollama"
+            logger.error("Generator: {} unavailable: {}", provider_name, exc)
             return self._error_fallback(query, str(exc), t_start, attempt_number, prompt_chars)
         except TimeoutError as exc:
-            logger.error("Generator: Ollama timed out: {}", exc)
+            provider_name = "Gemini" if self._cfg.llm_provider == "gemini" else "Ollama"
+            logger.error("Generator: {} timed out: {}", provider_name, exc)
             return self._error_fallback(query, str(exc), t_start, attempt_number, prompt_chars)
         except Exception as exc:
             logger.error("Generator: unexpected error: {}", exc)
@@ -1102,9 +1105,11 @@ class Generator:
                 attempt_number=attempt_number,
             )
         except ConnectionError:
+            provider_display = "Gemini" if self._cfg.llm_provider == "gemini" else "Ollama"
+            model_display = self._cfg.gemini.model if self._cfg.llm_provider == "gemini" else self._cfg.ollama.model
             yield (
-                "\n\n> ⚠️ **System Notice:** The AI model is currently unavailable. "
-                "Please ensure Ollama is running and the Qwen2.5 model is loaded."
+                f"\n\n> ⚠️ **System Notice:** The AI model is currently unavailable. "
+                f"Please ensure {provider_display} is running/accessible and the {model_display} model is loaded."
             )
         except Exception as exc:
             logger.error("Generator: stream error: {}", exc)
@@ -1244,16 +1249,28 @@ class Generator:
         Returns a descriptive error message without exposing raw exception details.
         """
         latency_ms = (time.perf_counter() - t_start) * 1000
-        message = (
-            "⚠️ **AI Model Unavailable**\n\n"
-            "The response generation model is currently unreachable. "
-            "This may be due to:\n"
-            "- Ollama not running (start with: `ollama serve`)\n"
-            f"- Model not loaded (load with: `ollama pull {self._model_name}`)\n"
-            "- Network connectivity issue\n\n"
-            "**Evidence was successfully retrieved** and is available in the sources panel. "
-            "Please check the Ollama service and retry."
-        )
+        provider_display = "Gemini" if self._cfg.llm_provider == "gemini" else "Ollama"
+        if self._cfg.llm_provider == "gemini":
+            message = (
+                "⚠️ **AI Model Unavailable**\n\n"
+                "The response generation model is currently unreachable. "
+                "This may be due to:\n"
+                "- Gemini API key missing or invalid (check GEMINI_API_KEY in .env)\n"
+                "- Network connectivity or rate limit issue\n\n"
+                "**Evidence was successfully retrieved** and is available in the sources panel. "
+                "Please check the Gemini API configuration and retry."
+            )
+        else:
+            message = (
+                "⚠️ **AI Model Unavailable**\n\n"
+                "The response generation model is currently unreachable. "
+                "This may be due to:\n"
+                "- Ollama not running (start with: `ollama serve`)\n"
+                f"- Model not loaded (load with: `ollama pull {self._model_name}`)\n"
+                "- Network connectivity issue\n\n"
+                "**Evidence was successfully retrieved** and is available in the sources panel. "
+                "Please check the Ollama service and retry."
+            )
 
         return GenerationResult(
             response_text=message,
@@ -1493,9 +1510,11 @@ if __name__ == "__main__":
     # 7. GenerationResult properties test
     # -----------------------------------------------------------------------
     print("\n\nGenerationResult Properties Test:")
+    cfg = get_config()
+    active_model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
     mock_result = GenerationResult(
         response_text="This is a test response about warfarin therapy.",
-        query="test query", model_used="qwen2.5",
+        query="test query", model_used=active_model,
         evidence_count=3, attempt_number=1, generation_latency_ms=1234.5,
         prompt_chars=2000, response_chars=500,
         success=True, is_fallback=False,

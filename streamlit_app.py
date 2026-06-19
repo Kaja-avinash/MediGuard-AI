@@ -795,10 +795,10 @@ color:var(--text-secondary);font-size:0.8rem;font-weight:700;">U</div>
 def html_assistant_bubble(
     content: str,
     timestamp: str,
-    model: str = "qwen2.5",
+    model: str = "",
     confidence: float | None = None,
 ) -> str:
-    if model == "qwen2.5":
+    if not model or model == "qwen2.5":
         cfg = get_cached_config()
         model = cfg.gemini.model if cfg.llm_provider == "gemini" else cfg.ollama.model
     if confidence is not None and confidence > 0:
